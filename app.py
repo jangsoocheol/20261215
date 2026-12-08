@@ -9,6 +9,7 @@ GAS 웹앱의 버튼과 연결된다.
   SHEET_ID = "구글 시트 주소의 /d/ 와 /edit 사이 값"
   시트는 "링크가 있는 모든 사용자: 뷰어"로 공유해야 한다.
 """
+import hmac
 from datetime import datetime, time, timedelta
 from pathlib import Path
 from urllib.parse import quote
@@ -24,7 +25,6 @@ import plotly.graph_objects as go
 import seaborn as sns
 import streamlit as st
 from matplotlib import font_manager
-from plotly.subplots import make_subplots
 
 DEVICES = ["PICO1", "PICO2", "PICO3", "PICO4"]
 VARS = ["온도", "습도", "기압"]
@@ -36,7 +36,6 @@ KST = ZoneInfo("Asia/Seoul")
 MAX_POINTS = 1500                 # 산점도는 점이 많으면 느려서 이 수만큼만 뽑아 그린다
 MIN_ROWS = 10                     # 이보다 적으면 상관 분석을 하지 않는다
 GAP = pd.Timedelta(minutes=5)     # 이보다 오래 끊기면 그래프 선을 잇지 않는다
-JUMP = {"온도": 0.8, "습도": 5.0}  # 1분 사이에 이만큼 변하면 '급변'으로 본다
 
 st.set_page_config(page_title="미니 통합 관제 센터 · 데이터 분석", page_icon="📊", layout="wide")
 
@@ -154,36 +153,6 @@ def sample(df):
     return df.sample(MAX_POINTS, random_state=0).sort_values("시각") if len(df) > MAX_POINTS else df
 
 
-def find_events(df):
-    """1분 사이에 온도나 습도가 크게 변한 순간을 찾는다"""
-    rows = []
-    for name, g in df.groupby("장치"):
-        g = g.sort_values("시각")[["시각"] + VARS]
-        before = g.copy()
-        before["시각"] = before["시각"] + pd.Timedelta(seconds=60)
-        m = pd.merge_asof(g, before, on="시각", direction="backward",
-                          tolerance=pd.Timedelta(seconds=20), suffixes=("", "_전"))
-        for v, limit in JUMP.items():
-            d = m[v] - m[v + "_전"]
-            hit = m[d.abs() >= limit].assign(변화=d[d.abs() >= limit])
-            if hit.empty:
-                continue
-            group = (hit["시각"].diff() > pd.Timedelta(minutes=3)).cumsum()
-            for _, e in hit.groupby(group):
-                change = e.loc[e["변화"].abs().idxmax(), "변화"]
-                up = change > 0
-                guess = {("습도", True): "입김, 가습, 사람이 가까이 옴?",
-                         ("습도", False): "환기, 건조한 바람?",
-                         ("온도", True): "햇빛, 난방, 손으로 만짐?",
-                         ("온도", False): "창문·문 열림, 환기?"}[(v, up)]
-                rows.append({"시각": e["시각"].iloc[0] - pd.Timedelta(seconds=60), "장치": name,
-                             "변화": f"{v} {'급상승 ▲' if up else '급하강 ▼'}",
-                             "1분 사이 변화": f"{change:+.1f} {UNITS[v]}", "짐작되는 원인": guess})
-    if not rows:
-        return pd.DataFrame()
-    return pd.DataFrame(rows).sort_values("시각").reset_index(drop=True)
-
-
 # ---------- 그래프 ----------
 def band_axis(series, slot, minimum):
     """세 값을 한 그래프에서 위·가운데·아래 띠로 나눠 그리기 위한 세로축 범위"""
@@ -297,18 +266,11 @@ if data.empty:
     st.stop()
 
 param = st.query_params.get("device", "")
-modes = ["피코별 분석", "전체 비교 분석"]
-with st.sidebar:
-    st.header("설정")
-    mode = st.radio("분석 종류", modes, index=0 if param in DEVICES else 1)
-    device = None
-    if mode == "피코별 분석":
-        device = st.selectbox("장치", DEVICES, index=DEVICES.index(param) if param in DEVICES else 0)
-    st.divider()
-    if st.button("🔄 최신 데이터 불러오기", use_container_width=True):
-        st.cache_data.clear()
-        st.rerun()
-    st.caption("시트는 1분마다 새로 읽어요. 바로 보려면 위 버튼을 누르세요.")
+ALL = "전체 비교"
+choice = st.segmented_control("보기", DEVICES + [ALL], default=param if param in DEVICES else ALL,
+                              required=True, label_visibility="collapsed", width="stretch", key="view")
+device = choice if choice in DEVICES else None
+mode = "피코별 분석" if device else "전체 비교 분석"
 
 if device:
     st.query_params["device"] = device
@@ -348,6 +310,170 @@ def period_text(df):
 def no_data():
     st.warning("선택한 기간에 데이터가 없어요. 시작 날짜를 바꿔 보세요.")
     st.stop()
+
+
+# =====================================================================
+# Gemini 대화 분석 (전체 비교 화면 오른쪽, 강사 전용)
+# =====================================================================
+MODELS = ["gemini-3.8-flash", "gemini-3.5-flash-lite"]   # 앞 모델이 한도에 걸리면 다음 모델
+MAX_TRIES = 5                                             # 암호를 이만큼 틀리면 이 접속에서는 잠근다
+
+st.markdown("""<style>
+  /* 대화창이 스크롤을 따라 오른쪽에 붙어 있게 */
+  div[data-testid="stColumn"]:has(.st-key-chat) { align-self: stretch; }
+  div[data-testid="stColumn"] > div > div:has(> .st-key-chat),
+  div[data-testid="stColumn"] > div > .st-key-chat { position: sticky; top: 3.5rem; z-index: 2; }
+</style>""", unsafe_allow_html=True)
+
+
+def secret(key):
+    try:
+        return str(st.secrets.get(key, "")).strip()
+    except Exception:
+        return ""
+
+
+def data_context(view, present):
+    """AI에게 넘길 데이터: 장치별 요약, 상관계수, 시간 평균값 표"""
+    span = (view["시각"].max() - view["시각"].min()).total_seconds() / 60
+    step = max(1, int(np.ceil(span / 240)))            # 장치당 최대 약 240줄
+    lines = [f"기간: {period_text(view)} (측정 간격 약 10초, 아래 표는 {step}분 평균)", "",
+             "[장치별 요약] 장치,항목,평균,최솟값,최댓값,표준편차"]
+    for name in present:
+        own = view[view["장치"] == name]
+        for v in VARS:
+            x = own[v]
+            lines.append(f"{name},{unit(v)},{x.mean():.2f},{x.min():.2f},{x.max():.2f},{x.std():.2f}")
+    lines += ["", "[장치별 상관계수] 장치,온도-습도,온도-기압,습도-기압"]
+    for name in present:
+        c = view[view["장치"] == name][VARS].corr()
+        lines.append(f"{name}," + ",".join(f"{c.loc[a, b]:.2f}" for a, b in PAIRS))
+    table = (view.set_index("시각").groupby("장치")[VARS].resample(f"{step}min").mean()
+             .dropna().round(2).reset_index())
+    lines += ["", f"[{step}분 평균 데이터] 장치,시각,온도(°C),습도(%),기압(hPa)"]
+    lines += [f"{r.장치},{r.시각:%m-%d %H:%M},{r.온도},{r.습도},{r.기압}" for r in table.itertuples()]
+    return "\n".join(lines)
+
+
+SYSTEM = """너는 교사 연수에서 센서 데이터를 함께 해석하는 데이터 분석 도우미야.
+피코 2 W 4대(PICO1~PICO4)가 BME280 센서로 온도, 습도, 기압을 약 10초마다 측정해 구글 시트에 저장했어.
+장치마다 놓인 장소가 다르지만, 장소 정보는 데이터에 없어.
+
+규칙:
+- 한국어로, 교사가 이해하기 쉽게 간결하게 답해. 필요하면 짧은 목록이나 표를 써.
+- 아래 데이터에 있는 값과 시각을 근거로 들어. 데이터에 없는 사실은 지어내지 마.
+- 원인을 짐작할 때는 '추정'이라고 밝혀. 상관관계를 원인으로 단정하지 마.
+- 같은 건물 안이라면 실제 기압은 거의 같으므로, 장치 간 기압 차이는 대부분 센서 편차일 수 있어.
+- 데이터 밖의 질문이면 짧게 답하고 데이터 분석으로 돌아와.
+
+[데이터]
+"""
+
+
+def ask_gemini(history, context):
+    """대화 기록을 보내고 답을 조각조각 돌려준다. 첫 모델이 한도에 걸리면 다음 모델로"""
+    from google import genai
+    from google.genai import errors, types
+    client = genai.Client(api_key=secret("GEMINI_API_KEY"))
+    contents = [types.Content(role="user" if m["role"] == "user" else "model",
+                              parts=[types.Part.from_text(text=m["content"])]) for m in history]
+    config = types.GenerateContentConfig(system_instruction=SYSTEM + context, temperature=0.3,
+                                         max_output_tokens=1500)
+    models = [secret("GEMINI_MODEL")] if secret("GEMINI_MODEL") else MODELS
+    for i, model in enumerate(models):
+        try:
+            for chunk in client.models.generate_content_stream(model=model, contents=contents, config=config):
+                if chunk.text:
+                    yield chunk.text
+            return
+        except errors.APIError as e:
+            if e.code in (404, 429, 500, 503) and i + 1 < len(models):
+                continue      # 다음 모델로 다시 시도
+            raise
+
+
+def error_text(e):
+    code = getattr(e, "code", None)
+    if code in (400, 401, 403):
+        return "API 키를 확인해 주세요. Secrets의 GEMINI_API_KEY가 맞는지 보세요."
+    if code == 429:
+        return "Gemini 사용 한도에 걸렸어요. 1분쯤 뒤에 다시 물어보세요."
+    if code == 404:
+        return "모델 이름을 찾지 못했어요. Secrets에 GEMINI_MODEL을 넣어 다른 모델을 지정해 보세요."
+    return f"답을 받지 못했어요. 잠시 뒤에 다시 시도해 주세요. ({type(e).__name__})"
+
+
+QUICK = ["4대를 비교해서 핵심만 요약해 줘",
+         "갑자기 값이 변한 순간을 찾고 원인을 추정해 줘",
+         "연수에서 설명하기 좋은 포인트 3가지를 알려 줘"]
+
+
+def chat_panel(view, present):
+    with st.container(border=True, key="chat"):
+        st.markdown("#### 🤖 AI와 데이터 이야기")
+        if not secret("GEMINI_API_KEY") or not secret("CHAT_PASSWORD"):
+            st.caption("강사용 기능이에요. Secrets에 GEMINI_API_KEY와 CHAT_PASSWORD를 넣으면 켜져요.")
+            return
+        ss = st.session_state
+        ss.setdefault("chat_ok", False)
+        ss.setdefault("chat_fails", 0)
+        ss.setdefault("messages", [])
+
+        if not ss.chat_ok:
+            if ss.chat_fails >= MAX_TRIES:
+                st.error("암호를 여러 번 틀렸어요. 페이지를 새로 고침한 뒤 다시 시도하세요.")
+                return
+            with st.form("chat_login", border=False):
+                code = st.text_input("강사 암호", type="password", placeholder="강사 암호를 입력하세요")
+                if st.form_submit_button("대화 시작", use_container_width=True):
+                    if hmac.compare_digest(code, secret("CHAT_PASSWORD")):
+                        ss.chat_ok = True
+                        st.rerun()
+                    ss.chat_fails += 1
+                    st.error("암호가 맞지 않아요.")
+            st.caption("강사만 쓸 수 있어요. 지금 선택한 기간의 4대 데이터를 Gemini에게 보내 분석해요.")
+            return
+
+        box = st.container(height=430)
+        with box:
+            if not ss.messages:
+                st.caption(f"지금 선택한 기간({period_text(view)})의 데이터로 답해요. 아래 예시를 눌러 보세요.")
+            for m in ss.messages:
+                with st.chat_message(m["role"], avatar="🧑‍🏫" if m["role"] == "user" else "🤖"):
+                    st.markdown(m["content"])
+
+        picked = None
+        if not ss.messages:
+            for q in QUICK:
+                if st.button(q, use_container_width=True, key=f"q_{q}"):
+                    picked = q
+        prompt = st.chat_input("데이터에 대해 물어보세요") or picked
+
+        c1, c2 = st.columns(2)
+        if c1.button("대화 지우기", use_container_width=True):
+            ss.messages = []
+            st.rerun()
+        if c2.button("잠그기", use_container_width=True):
+            ss.chat_ok = False
+            st.rerun()
+        st.caption("AI의 해석은 참고용이에요. 틀릴 수 있어요.")
+
+        if prompt:
+            ss.messages.append({"role": "user", "content": prompt})
+            with box:
+                with st.chat_message("user", avatar="🧑‍🏫"):
+                    st.markdown(prompt)
+                with st.chat_message("assistant", avatar="🤖"):
+                    try:
+                        answer = st.write_stream(ask_gemini(ss.messages[-12:], data_context(view, present)))
+                    except Exception as e:
+                        answer = None
+                        st.error(error_text(e))
+            if answer:
+                ss.messages.append({"role": "assistant", "content": answer})
+                st.rerun()
+            else:
+                ss.messages.pop()      # 실패한 질문은 기록에서 빼고, 오류 안내는 화면에 남긴다
 
 
 # =====================================================================
@@ -408,116 +534,52 @@ if mode == "피코별 분석":
 # 전체 비교 분석
 # =====================================================================
 else:
-    st.subheader("4대 전체 비교 분석")
-    start, end, window = period_picker("ALL")
-    view = data[(data["시각"] >= start) & (data["시각"] <= end)]
-    if view.empty:
-        no_data()
-    counts = view["장치"].value_counts().reindex(DEVICES, fill_value=0)
-    st.caption(f"{period_text(view)} · " + " · ".join(f"{n} {c:,}개" for n, c in counts.items()))
-    present = [n for n in DEVICES if counts[n]]
-    smooth_view = smooth(view, window or "60s")
+    main_col, chat_col = st.columns([7, 3], gap="medium")
+    with main_col:
+        st.subheader("4대 전체 비교 분석")
+        start, end, window = period_picker("ALL")
+        view = data[(data["시각"] >= start) & (data["시각"] <= end)]
+        if view.empty:
+            no_data()
+        counts = view["장치"].value_counts().reindex(DEVICES, fill_value=0)
+        st.caption(f"{period_text(view)} · " + " · ".join(f"{n} {c:,}개" for n, c in counts.items()))
+        present = [n for n in DEVICES if counts[n]]
+        # 한눈에 보기: 장치별 요약 표
+        st.markdown("#### 🧭 한눈에 보기")
+        summary = pd.DataFrame({
+            "평균 온도(°C)": view.groupby("장치")["온도"].mean(),
+            "최저~최고 온도(°C)": view.groupby("장치")["온도"].agg(lambda x: f"{x.min():.1f} ~ {x.max():.1f}"),
+            "평균 습도(%)": view.groupby("장치")["습도"].mean(),
+            "평균 기압(hPa)": view.groupby("장치")["기압"].mean(),
+            "측정 개수": view.groupby("장치").size(),
+        }).reindex(present)
+        st.dataframe(
+            summary.style
+            .format({"평균 온도(°C)": "{:.1f}", "평균 습도(%)": "{:.0f}", "평균 기압(hPa)": "{:.1f}", "측정 개수": "{:,}"})
+            .highlight_max(subset=["평균 온도(°C)", "평균 습도(%)"], color="#ffe4cc")
+            .highlight_min(subset=["평균 온도(°C)", "평균 습도(%)"], color="#dbeafe"),
+            use_container_width=True)
+        st.caption("주황색은 가장 높은 값, 파란색은 가장 낮은 값이에요. 기압 차이는 대부분 센서마다 다른 편차예요.")
 
-    # ① 지금 상태: 장치별 최근 값 + 온도 추이 미니 그래프
-    st.markdown("#### 🌡️ 장치별 최근 상태")
-    cols = st.columns(4)
-    for col, name in zip(cols, DEVICES):
-        own = view[view["장치"] == name]
-        if own.empty:
-            col.metric(name, "데이터 없음", border=True)
-            continue
-        r = own.iloc[-1]
-        trend = smooth_view[smooth_view["장치"] == name]["온도"]
-        trend = trend.iloc[:: max(1, len(trend) // 60)].round(2).tolist()
-        col.metric(name, f"{r['온도']:.1f} °C", f"습도 {r['습도']:.0f}% · {r['기압']:.1f} hPa",
-                   delta_color="off", delta_arrow="off", chart_data=trend, chart_type="area",
-                   border=True, help=f"마지막 기록 {r['시각']:%m-%d %H:%M:%S}. 그래프는 기간 동안의 온도 변화")
+        # ③ 시간 변화 비교: 항목마다 따로 그린다
+        g = with_gaps(smooth(view, window))
+        for v in VARS:
+            with st.container(border=True):
+                st.markdown(f"#### {dict(온도='🌡️', 습도='💧', 기압='🧭')[v]} {unit(v)}")
+                fig = go.Figure()
+                for name in present:
+                    own = g[g["장치"] == name]
+                    fig.add_trace(go.Scatter(x=own["시각"], y=own[v], name=name, mode="lines",
+                                             line=dict(color=COLORS[name], width=2),
+                                             hovertemplate=f"{name} %{{y:.2f}} {UNITS[v]}<extra></extra>"))
+                fig.update_layout(height=330, hovermode="x unified", plot_bgcolor="white",
+                                  margin=dict(l=10, r=10, t=10, b=10),
+                                  yaxis=dict(title=unit(v), tickformat=".1f" if v != "습도" else ".0f"),
+                                  legend=dict(orientation="h", y=1.12, x=0))
+                fig.update_xaxes(showgrid=True, gridcolor="#f1f5f9")
+                fig.update_yaxes(showgrid=True, gridcolor="#f1f5f9")
+                st.plotly_chart(fig, use_container_width=True, key=f"all_{v}")
+        st.caption("범례의 장치 이름을 누르면 그 장치를 숨기거나 다시 보여 줘요. 두 번 누르면 그 장치만 보여요.")
 
-    # ② 한눈에 요약
-    means = view.groupby("장치")[VARS].mean().reindex(present)
-    spread = view.groupby("장치")["온도"].agg(lambda s: s.max() - s.min()).reindex(present)
-    events = find_events(view)
-    st.markdown("#### 🧭 한눈에 보기")
-    lines = [
-        f"🔥 **가장 따뜻한 곳**: {means['온도'].idxmax()} (평균 {means['온도'].max():.1f}°C)  ·  "
-        f"❄️ **가장 서늘한 곳**: {means['온도'].idxmin()} (평균 {means['온도'].min():.1f}°C)",
-        f"💧 **가장 습한 곳**: {means['습도'].idxmax()} (평균 {means['습도'].max():.0f}%)  ·  "
-        f"🌵 **가장 건조한 곳**: {means['습도'].idxmin()} (평균 {means['습도'].min():.0f}%)",
-        f"🎢 **온도 변화가 가장 컸던 곳**: {spread.idxmax()} (최고–최저 {spread.max():.1f}°C)",
-        f"⚡ **급변 순간**: {len(events)}번 (아래 '급변 순간 찾기' 참고)",
-    ]
-    if len(present) > 1:
-        gap = means["기압"].max() - means["기압"].min()
-        lines.append(f"🧪 **기압 평균 차이**: {gap:.2f} hPa. 같은 건물 안이라면 실제 기압은 거의 같아서, "
-                     "이 차이는 대부분 **센서마다 다른 편차**예요.")
-    st.info("\n\n".join(lines))
-
-    # ③ 시간 변화 비교
-    st.markdown("#### 📈 시간에 따른 변화 비교")
-    g = with_gaps(smooth(view, window))
-    fig = make_subplots(rows=3, cols=1, shared_xaxes=True, vertical_spacing=.05,
-                        subplot_titles=[unit(v) for v in VARS])
-    for name in present:
-        own = g[g["장치"] == name]
-        for i, v in enumerate(VARS):
-            fig.add_trace(go.Scatter(x=own["시각"], y=own[v], name=name, legendgroup=name,
-                                     showlegend=(i == 0), mode="lines",
-                                     line=dict(color=COLORS[name], width=2),
-                                     hovertemplate=f"{name} %{{y:.2f}} {UNITS[v]}<extra></extra>"),
-                          row=i + 1, col=1)
-    fig.update_layout(height=720, hovermode="x unified", plot_bgcolor="white",
-                      margin=dict(l=10, r=10, t=40, b=10), legend=dict(orientation="h", y=1.06, x=0))
-    fig.update_xaxes(showgrid=True, gridcolor="#f1f5f9")
-    fig.update_yaxes(showgrid=True, gridcolor="#f1f5f9")
-    st.plotly_chart(fig, use_container_width=True)
-    st.caption("범례의 장치 이름을 누르면 그 장치를 숨기거나 다시 보여 줘요. 두 번 누르면 그 장치만 보여요.")
-
-    # ④ 시간대별 지도
-    st.divider()
-    st.markdown("#### 🗺️ 시간대별 지도")
-    hours = (view["시각"].max() - view["시각"].min()).total_seconds() / 3600
-    step = next((m for m in [5, 10, 15, 30, 60, 120, 240] if hours * 60 / m <= 30), 360)
-    var = st.radio("항목", VARS, horizontal=True, key="map_var")
-    grid = (view.assign(구간=view["시각"].dt.floor(f"{step}min"))
-            .pivot_table(index="장치", columns="구간", values=var, aggfunc="mean").reindex(present))
-    fig = px.imshow(grid, aspect="auto", text_auto=".1f" if var != "습도" else ".0f",
-                    color_continuous_scale={"온도": "RdYlBu_r", "습도": "Blues", "기압": "Greens"}[var],
-                    labels=dict(color=unit(var), x="", y=""))
-    fig.update_xaxes(tickformat="%H:%M")
-    fig.update_layout(height=120 + 60 * len(present), margin=dict(l=10, r=10, t=10, b=10))
-    st.plotly_chart(fig, use_container_width=True)
-    st.caption(f"{step}분 단위 평균이에요. 색이 진할수록 값이 커요. 같은 시각에 장치끼리 어떻게 달랐는지 비교해 보세요.")
-
-    # ⑤ 급변 순간
-    st.divider()
-    st.markdown("#### ⚡ 급변 순간 찾기")
-    st.caption(f"1분 사이에 온도가 {JUMP['온도']}°C 이상, 또는 습도가 {JUMP['습도']:.0f}%p 이상 변한 순간이에요.")
-    if events.empty:
-        st.write("선택한 기간에는 급하게 변한 순간이 없어요.")
-    else:
-        st.dataframe(events.assign(시각=events["시각"].dt.strftime("%m-%d %H:%M")),
-                     hide_index=True, use_container_width=True)
-        st.caption("원인은 데이터만 보고 짐작한 것이에요. 실제로 무슨 일이 있었는지 함께 기록해 두면 좋아요.")
-
-    # ⑥ 장치별 평균과 범위
-    st.divider()
-    st.markdown("#### 📊 장치별 평균과 범위")
-    cols = st.columns(3)
-    for col, v in zip(cols, VARS):
-        s = view.groupby("장치")[v].agg(["mean", "min", "max"]).reindex(present)
-        fig = go.Figure()
-        for name in present:
-            fig.add_trace(go.Scatter(
-                x=[s.loc[name, "min"], s.loc[name, "max"]], y=[name, name], mode="lines",
-                line=dict(color=COLORS[name], width=8), opacity=.35, showlegend=False, hoverinfo="skip"))
-            fig.add_trace(go.Scatter(
-                x=[s.loc[name, "mean"]], y=[name], mode="markers+text", text=[f"{s.loc[name, 'mean']:.1f}"],
-                textposition="top center", marker=dict(color=COLORS[name], size=14), showlegend=False,
-                hovertemplate=f"{name}<br>평균 %{{x:.2f}}<br>범위 {s.loc[name, 'min']:.1f}~"
-                              f"{s.loc[name, 'max']:.1f} {UNITS[v]}<extra></extra>"))
-        fig.update_layout(title=unit(v), height=300, margin=dict(l=10, r=10, t=40, b=10),
-                          plot_bgcolor="white", yaxis=dict(autorange="reversed"))
-        fig.update_xaxes(showgrid=True, gridcolor="#f1f5f9")
-        col.plotly_chart(fig, use_container_width=True)
-    st.caption("큰 점은 평균, 옅은 막대는 최솟값부터 최댓값까지의 범위예요. "
-               "장치 사이의 차이에는 장소의 차이와 센서 편차가 함께 들어 있어요.")
+    with chat_col:
+        chat_panel(view, present)
