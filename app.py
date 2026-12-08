@@ -240,12 +240,14 @@ def corr_note(df):
 
 
 # ---------- 화면: 머리말 ----------
+st.markdown("<style>@import url('https://fonts.googleapis.com/css2?family=Gaegu:wght@700&display=swap');</style>",
+            unsafe_allow_html=True)
 title_box = st.empty()   # 제목은 보기 선택이 정해진 뒤에 채워요
 
 
 def show_title(text):
     title_box.markdown(
-        "<div style='text-align:center;font-size:1.6rem;font-weight:700;margin:0 0 8px'>📊 "
+        "<div style=\"text-align:center;font-family:'Gaegu',cursive;font-size:2rem;font-weight:700;margin:0 0 8px\">"
         "<span style='background:linear-gradient(90deg,#ef4444,#f97316,#eab308,#22c55e,#3b82f6,#6366f1,#a855f7);"
         f"-webkit-background-clip:text;background-clip:text;color:transparent'>{text}</span></div>",
         unsafe_allow_html=True)
