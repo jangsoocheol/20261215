@@ -211,10 +211,16 @@ def pair_scatter(df, x, y, colorbar):
     return fig
 
 
+# 히트맵 색: 밝은 파랑(-1) - 흰색(0) - 밝은 빨강(+1)
+BRIGHT = matplotlib.colors.LinearSegmentedColormap.from_list(
+    "bright", ["#60a5fa", "#bfdbfe", "#ffffff", "#fecaca", "#f87171"])
+
+
 def heatmap(df, title):
     corr = df[VARS].corr().rename(index=label, columns=label)
     fig, ax = plt.subplots(figsize=(4.6, 3.8))
-    sns.heatmap(corr, annot=True, fmt=".2f", vmin=-1, vmax=1, cmap="RdBu_r", square=True,
+    sns.heatmap(corr, annot=True, fmt=".2f", vmin=-1, vmax=1, cmap=BRIGHT, square=True, linewidths=2, linecolor="white",
+                annot_kws=dict(color="#1f2937", fontsize=12),
                 cbar_kws=dict(shrink=.8), ax=ax)
     ax.set_title(title)
     fig.tight_layout()
@@ -471,12 +477,10 @@ if mode == "피코별 분석":
     st.caption(f"{period_text(view)} · {len(view):,}개 측정")
 
     last = view.iloc[-1]
-    cols = st.columns(4)
+    cols = st.columns(3)
     for col, v in zip(cols, VARS):
         diff = last[v] - view[v].mean()
         col.metric(f"최근 {v}", f"{last[v]:.1f} {UNITS[v]}", f"평균보다 {diff:+.1f}",
-                   delta_color="off", delta_arrow="off")
-    cols[3].metric("측정 개수", f"{len(view):,}개", f"마지막 {last['시각']:%H:%M:%S}",
                    delta_color="off", delta_arrow="off")
 
     st.markdown("#### 📈 시간에 따른 변화")
@@ -484,7 +488,7 @@ if mode == "피코별 분석":
     st.caption("온도는 위, 습도는 가운데, 기압은 아래에 그렸어요. 범례를 누르면 선을 숨기거나 다시 보여 줘요.")
 
     st.divider()
-    st.markdown("#### 🔍 산점도")
+    st.markdown("#### 🔍 Pair Plot")
     if len(view) < MIN_ROWS:
         st.info(f"데이터가 {MIN_ROWS}개 이상일 때 산점도와 히트맵을 보여 줘요. 기간을 넓혀 보세요.")
     else:
