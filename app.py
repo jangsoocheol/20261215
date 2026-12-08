@@ -342,7 +342,7 @@ def no_data():
 # =====================================================================
 # Gemini 대화 분석 (전체 비교 화면 오른쪽, 강사 전용)
 # =====================================================================
-MODELS = ["gemini-3.8-flash", "gemini-3.5-flash-lite"]   # 앞 모델이 한도에 걸리면 다음 모델
+MODELS = ["gemini-3.5-flash-lite", "gemini-3.8-flash"]   # 빠른 모델 먼저. 한도에 걸리면 다음 모델
 MAX_TRIES = 5                                             # 암호를 이만큼 틀리면 이 접속에서는 잠근다
 
 st.markdown("""<style>
@@ -404,8 +404,8 @@ def ask_gemini(history, context):
     client = genai.Client(api_key=secret("GEMINI_API_KEY"))
     contents = [types.Content(role="user" if m["role"] == "user" else "model",
                               parts=[types.Part.from_text(text=m["content"])]) for m in history]
-    config = types.GenerateContentConfig(system_instruction=SYSTEM + context, temperature=0.3,
-                                         max_output_tokens=1500)
+    config = types.GenerateContentConfig(system_instruction=SYSTEM + context, max_output_tokens=1500,
+                                         thinking_config=types.ThinkingConfig(thinking_level="low"))   # 생각을 줄여 빨리 답하게
     models = [secret("GEMINI_MODEL")] if secret("GEMINI_MODEL") else MODELS
     for i, model in enumerate(models):
         try:
