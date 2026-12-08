@@ -291,7 +291,7 @@ def period_picker(key):
         last = c[1].datetime_input("끝", datetime.combine(base, time(23, 59)),
                                    step=timedelta(minutes=1), format="YYYY-MM-DD", key=f"e_{key}",
                                    disabled=live)
-        smooth_label = c[3].radio("그래프 선", ["원본", "1분 평균", "5분 평균"], index=1,
+        smooth_label = c[3].radio("그래프 선", ["원본", "1분 평균"], index=1,
                                   horizontal=True, key=f"m_{key}",
                                   help="이동 평균으로 잔떨림을 줄여요. 분석 값(통계, 상관)은 원본으로 계산해요.")
     first = first or datetime.min
@@ -299,7 +299,7 @@ def period_picker(key):
     if last < first:
         st.error("끝 시각이 시작 시각보다 앞서요. 기간을 다시 골라 주세요.")
         st.stop()
-    window = {"원본": None, "1분 평균": "60s", "5분 평균": "300s"}[smooth_label]
+    window = {"원본": None, "1분 평균": "60s"}[smooth_label]
     return first, last, window
 
 
@@ -419,34 +419,27 @@ def chat_panel(view, present):
                 st.error("암호를 여러 번 틀렸어요. 페이지를 새로 고침한 뒤 다시 시도하세요.")
                 return
             with st.form("chat_login", border=False):
-                code = st.text_input("강사 암호", type="password", placeholder="강사 암호를 입력하세요")
+                code = st.text_input("암호", type="password", placeholder="암호를 입력하세요",
+                                     label_visibility="collapsed")
                 if st.form_submit_button("대화 시작", use_container_width=True):
                     if hmac.compare_digest(code, secret("CHAT_PASSWORD")):
                         ss.chat_ok = True
                         st.rerun()
                     ss.chat_fails += 1
                     st.error("암호가 맞지 않아요.")
-            st.caption("강사만 쓸 수 있어요. 지금 선택한 기간의 4대 데이터를 Gemini에게 보내 분석해요.")
             return
 
         box = st.container(height=280)
         with box:
-            if not ss.messages:
-                st.caption(f"지금 선택한 기간({period_text(view)})의 데이터로 답해요.")
             for m in ss.messages:
                 with st.chat_message(m["role"], avatar="🧑‍🏫" if m["role"] == "user" else "🤖"):
                     st.markdown(m["content"])
 
         prompt = st.chat_input("데이터에 대해 물어보세요")
 
-        c1, c2 = st.columns(2)
-        if c1.button("대화 지우기", use_container_width=True):
+        if st.button("대화 지우기", use_container_width=True):
             ss.messages = []
             st.rerun()
-        if c2.button("잠그기", use_container_width=True):
-            ss.chat_ok = False
-            st.rerun()
-        st.caption("AI의 해석은 참고용이에요. 틀릴 수 있어요.")
 
         if prompt:
             ss.messages.append({"role": "user", "content": prompt})
@@ -543,12 +536,18 @@ else:
             "평균 기압(hPa)": view.groupby("장치")["기압"].mean(),
             "측정 개수": view.groupby("장치").size(),
         }).reindex(present)
-        st.dataframe(
-            summary.style
-            .format({"평균 온도(°C)": "{:.1f}", "평균 습도(%)": "{:.0f}", "평균 기압(hPa)": "{:.1f}", "측정 개수": "{:,}"})
-            .highlight_max(subset=["평균 온도(°C)", "평균 습도(%)"], color="#ffe4cc")
-            .highlight_min(subset=["평균 온도(°C)", "평균 습도(%)"], color="#dbeafe"),
-            use_container_width=True)
+        styled = (summary.rename_axis("장치").reset_index().style.hide(axis="index")
+                  .format({"평균 온도(°C)": "{:.1f}", "평균 습도(%)": "{:.0f}", "평균 기압(hPa)": "{:.1f}",
+                           "측정 개수": "{:,}"})
+                  .highlight_max(subset=["평균 온도(°C)", "평균 습도(%)"], color="#ffe4cc")
+                  .highlight_min(subset=["평균 온도(°C)", "평균 습도(%)"], color="#dbeafe")
+                  .set_table_attributes('class="summary-table"'))
+        st.markdown("""<style>
+          .summary-table { width: 100%; border-collapse: collapse; font-size: 15px; }
+          .summary-table th, .summary-table td { text-align: center !important; padding: 8px 6px;
+            border: 1px solid #e5e7eb; }
+          .summary-table th { background: #f8fafc; font-weight: 600; }
+        </style>""" + styled.to_html(), unsafe_allow_html=True)
         st.caption("주황색은 가장 높은 값, 파란색은 가장 낮은 값이에요. 기압 차이는 대부분 센서마다 다른 편차예요.")
 
         # ③ 시간 변화 비교: 항목마다 따로 그린다
