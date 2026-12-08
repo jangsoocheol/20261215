@@ -239,6 +239,13 @@ def corr_note(df):
                      for a, b in PAIRS if not np.isnan(c.loc[a, b]))
 
 
+# ---------- 화면: 머리말 ----------
+st.markdown(
+    "<div style='text-align:center;font-size:1.6rem;font-weight:700;margin:0 0 8px'>📊 "
+    "<span style='background:linear-gradient(90deg,#ef4444,#f97316,#eab308,#22c55e,#3b82f6,#6366f1,#a855f7);"
+    "-webkit-background-clip:text;background-clip:text;color:transparent'>데이터 분석</span></div>",
+    unsafe_allow_html=True)
+
 sid = sheet_id()
 if not sid:
     st.error("구글 시트가 아직 연결되지 않았어요.")
