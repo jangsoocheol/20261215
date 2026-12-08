@@ -242,7 +242,20 @@ def corr_note(df):
 # ---------- 화면: 머리말 ----------
 st.markdown("<style>@import url('https://fonts.googleapis.com/css2?family=Gaegu:wght@700&display=swap');</style>",
             unsafe_allow_html=True)
-title_box = st.empty()   # 제목은 보기 선택이 정해진 뒤에 채워요
+GAS_URL = "여기에_GAS_웹앱_주소"   # 관제 센터 웹앱 주소 (…/exec). Secrets에 GAS_URL을 넣으면 그 값을 써요
+try:
+    GAS_URL = str(st.secrets.get("GAS_URL", GAS_URL)).strip()
+except Exception:
+    pass
+
+back_col, title_col, _ = st.columns([2, 6, 2], vertical_alignment="center")
+if GAS_URL.startswith("http"):
+    back_col.markdown(
+        f"<a href='{GAS_URL}' target='_top' style='display:inline-block;padding:6px 12px;border-radius:10px;"
+        "background:#e8f0ff;color:#1e3a8a;font-weight:700;text-decoration:none;white-space:nowrap;"
+        "box-shadow:3px 3px 0 #86a3dc'>← 관제 센터</a>",
+        unsafe_allow_html=True)
+title_box = title_col.empty()   # 제목은 보기 선택이 정해진 뒤에 채워요
 
 
 def show_title(text):
