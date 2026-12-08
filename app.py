@@ -243,6 +243,7 @@ def corr_note(df):
 st.markdown("<style>@import url('https://fonts.googleapis.com/css2?family=Gaegu:wght@700&display=swap');"
             ".block-container{padding-top:3rem!important}"   # 제목 위 여백 줄이기
             ".st-key-chat{background:#fffbe0;border:1px solid #f6e27a!important;border-radius:12px}"   # AI 분석 칸: 연노랑
+            ".st-key-chat_box{background:#fff;border-radius:10px}"   # 대화창 안쪽: 흰색
             "</style>",
             unsafe_allow_html=True)
 GAS_URL = "여기에_GAS_웹앱_주소"   # 관제 센터 웹앱 주소 (…/exec). Secrets에 GAS_URL을 넣으면 그 값을 써요
@@ -456,7 +457,7 @@ def chat_panel(view, present):
                     st.error("암호가 맞지 않아요.")
             return
 
-        box = st.container(height=280)
+        box = st.container(height=280, key="chat_box")
         with box:
             for m in ss.messages:
                 with st.chat_message(m["role"], avatar="🧑‍🏫" if m["role"] == "user" else "🤖"):
