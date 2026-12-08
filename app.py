@@ -240,11 +240,18 @@ def corr_note(df):
 
 
 # ---------- 화면: 머리말 ----------
-st.markdown(
-    "<div style='text-align:center;font-size:1.6rem;font-weight:700;margin:0 0 8px'>📊 "
-    "<span style='background:linear-gradient(90deg,#ef4444,#f97316,#eab308,#22c55e,#3b82f6,#6366f1,#a855f7);"
-    "-webkit-background-clip:text;background-clip:text;color:transparent'>데이터 분석</span></div>",
-    unsafe_allow_html=True)
+title_box = st.empty()   # 제목은 보기 선택이 정해진 뒤에 채워요
+
+
+def show_title(text):
+    title_box.markdown(
+        "<div style='text-align:center;font-size:1.6rem;font-weight:700;margin:0 0 8px'>📊 "
+        "<span style='background:linear-gradient(90deg,#ef4444,#f97316,#eab308,#22c55e,#3b82f6,#6366f1,#a855f7);"
+        f"-webkit-background-clip:text;background-clip:text;color:transparent'>{text}</span></div>",
+        unsafe_allow_html=True)
+
+
+show_title("데이터 분석")
 
 sid = sheet_id()
 if not sid:
@@ -272,6 +279,7 @@ choice = st.segmented_control("보기", DEVICES + [ALL], default=param if param 
                               required=True, label_visibility="collapsed", width="stretch", key="view")
 device = choice if choice in DEVICES else None
 mode = "피코별 분석" if device else "전체 비교 분석"
+show_title(f"{device} 데이터 분석" if device else "전체 비교 분석")
 
 if device:
     st.query_params["device"] = device
@@ -464,7 +472,6 @@ def chat_panel(view, present):
 # 피코별 분석
 # =====================================================================
 if mode == "피코별 분석":
-    st.subheader(f"{device} 데이터 분석")
     start, end, window = period_picker(device)
     view = data[(data["장치"] == device) & (data["시각"] >= start) & (data["시각"] <= end)]
     if view.empty:
@@ -517,7 +524,6 @@ if mode == "피코별 분석":
 else:
     main_col, chat_col = st.columns([7, 3], gap="medium")
     with main_col:
-        st.subheader("4대 전체 비교 분석")
         start, end, window = period_picker("ALL")
         view = data[(data["시각"] >= start) & (data["시각"] <= end)]
         if view.empty:
