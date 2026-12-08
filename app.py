@@ -403,14 +403,9 @@ def error_text(e):
     return f"답을 받지 못했어요. 잠시 뒤에 다시 시도해 주세요. ({type(e).__name__})"
 
 
-QUICK = ["4대를 비교해서 핵심만 요약해 줘",
-         "갑자기 값이 변한 순간을 찾고 원인을 추정해 줘",
-         "연수에서 설명하기 좋은 포인트 3가지를 알려 줘"]
-
-
 def chat_panel(view, present):
     with st.container(border=True, key="chat"):
-        st.markdown("#### 🤖 AI와 데이터 이야기")
+        st.markdown("#### 🤖 AI와 함께하는 분석")
         if not secret("GEMINI_API_KEY") or not secret("CHAT_PASSWORD"):
             st.caption("강사용 기능이에요. Secrets에 GEMINI_API_KEY와 CHAT_PASSWORD를 넣으면 켜져요.")
             return
@@ -434,20 +429,15 @@ def chat_panel(view, present):
             st.caption("강사만 쓸 수 있어요. 지금 선택한 기간의 4대 데이터를 Gemini에게 보내 분석해요.")
             return
 
-        box = st.container(height=430)
+        box = st.container(height=280)
         with box:
             if not ss.messages:
-                st.caption(f"지금 선택한 기간({period_text(view)})의 데이터로 답해요. 아래 예시를 눌러 보세요.")
+                st.caption(f"지금 선택한 기간({period_text(view)})의 데이터로 답해요.")
             for m in ss.messages:
                 with st.chat_message(m["role"], avatar="🧑‍🏫" if m["role"] == "user" else "🤖"):
                     st.markdown(m["content"])
 
-        picked = None
-        if not ss.messages:
-            for q in QUICK:
-                if st.button(q, use_container_width=True, key=f"q_{q}"):
-                    picked = q
-        prompt = st.chat_input("데이터에 대해 물어보세요") or picked
+        prompt = st.chat_input("데이터에 대해 물어보세요")
 
         c1, c2 = st.columns(2)
         if c1.button("대화 지우기", use_container_width=True):
