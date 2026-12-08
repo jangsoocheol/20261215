@@ -194,7 +194,6 @@ def pair_scatter(df, x, y, colorbar):
     """두 값의 산점도 + 추세선. 점 색은 측정 순서"""
     d = sample(df).copy()
     d["경과(분)"] = (d["시각"] - df["시각"].min()).dt.total_seconds() / 60
-    r = df[[x, y]].corr().iloc[0, 1]
     fig = px.scatter(d, x=x, y=y, color="경과(분)", color_continuous_scale="Viridis",
                      labels={x: unit(x), y: unit(y)}, hover_data={"시각": "|%H:%M:%S", "경과(분)": False})
     fig.update_traces(marker=dict(size=6, opacity=.7))
@@ -203,8 +202,8 @@ def pair_scatter(df, x, y, colorbar):
         xs = np.linspace(df[x].min(), df[x].max(), 2)
         fig.add_trace(go.Scatter(x=xs, y=a * xs + b, mode="lines", showlegend=False, hoverinfo="skip",
                                  line=dict(color="#111827", width=2, dash="dash")))
-    fig.update_layout(height=380, margin=dict(l=10, r=10, t=50, b=10), plot_bgcolor="white",
-                      title=dict(text=f"{x} – {y}<br><sup>상관계수 r = {r:.2f} · {strength(r)}</sup>", x=0),
+    fig.update_layout(height=380, margin=dict(l=10, r=10, t=40, b=10), plot_bgcolor="white",
+                      title=dict(text=f"{x} – {y}", x=0),
                       coloraxis_showscale=colorbar, coloraxis_colorbar=dict(title="경과(분)"))
     fig.update_xaxes(showgrid=True, gridcolor="#f1f5f9")
     fig.update_yaxes(showgrid=True, gridcolor="#f1f5f9")
@@ -239,17 +238,6 @@ def corr_note(df):
     return "\n".join(f"- **{a}–{b}**: r = {c.loc[a, b]:.2f}, {strength(c.loc[a, b])}"
                      for a, b in PAIRS if not np.isnan(c.loc[a, b]))
 
-
-CAUTION = ("💡 **해석할 때 주의할 점**  \n"
-           "상관관계가 원인을 뜻하지는 않아요. 같은 시간에 함께 변했을 수도 있어요. "
-           "측정 시간이 짧거나 값이 거의 변하지 않으면 상관계수가 커도 의미가 적어요.")
-
-
-# ---------- 화면: 머리말 ----------
-st.markdown(
-    "<h1 style='text-align:center;margin:0'>📊 데이터 분석</h1>"
-    "<p style='text-align:center;color:#6b7280;margin:0 0 8px'>미니 통합 관제 센터</p>",
-    unsafe_allow_html=True)
 
 sid = sheet_id()
 if not sid:
@@ -497,7 +485,7 @@ if mode == "피코별 분석":
         for i, (col, (x, y)) in enumerate(zip(cols, PAIRS)):
             col.plotly_chart(pair_scatter(view, x, y, colorbar=(i == 2)), use_container_width=True)
         if len(view) > MAX_POINTS:
-            st.caption(f"점이 많아서 {MAX_POINTS:,}개를 무작위로 뽑아 그렸어요. 상관계수는 전체 데이터로 계산했어요.")
+            st.caption(f"점이 많아서 {MAX_POINTS:,}개를 무작위로 뽑아 그렸어요. 추세선은 전체 데이터로 계산했어요.")
 
         st.divider()
         st.markdown("#### 🟥 상관 히트맵")
@@ -508,7 +496,6 @@ if mode == "피코별 분석":
         with c2:
             st.markdown("**읽는 법**")
             st.markdown(corr_note(view))
-            st.info(CAUTION)
 
     st.divider()
     st.markdown("#### 📋 요약 통계")
