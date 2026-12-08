@@ -241,7 +241,7 @@ def corr_note(df):
 
 # ---------- 화면: 머리말 ----------
 st.markdown("<style>@import url('https://fonts.googleapis.com/css2?family=Gaegu:wght@700&display=swap');"
-            ".block-container{padding-top:2rem!important}</style>",   # 제목 위 여백 줄이기
+            ".block-container{padding-top:3rem!important}</style>",   # 제목 위 여백 줄이기
             unsafe_allow_html=True)
 GAS_URL = "여기에_GAS_웹앱_주소"   # 관제 센터 웹앱 주소 (…/exec). Secrets에 GAS_URL을 넣으면 그 값을 써요
 try:
@@ -261,9 +261,9 @@ title_box = title_col.empty()   # 제목은 보기 선택이 정해진 뒤에 �
 
 def show_title(text):
     title_box.markdown(
-        "<div style=\"text-align:center;font-family:'Gaegu',cursive;font-size:2.6rem;font-weight:700;line-height:1.2;margin:0 0 8px\">"
+        "<div style=\"text-align:center;font-family:'Gaegu',cursive;font-size:2.6rem;font-weight:700;line-height:1.4;margin:0 0 8px\">"
         "<span style='background:linear-gradient(90deg,#ef4444,#f97316,#eab308,#22c55e,#3b82f6,#6366f1,#a855f7);"
-        f"-webkit-background-clip:text;background-clip:text;color:transparent'>{text}</span></div>",
+        f"-webkit-background-clip:text;background-clip:text;color:transparent;display:inline-block;padding:.15em .1em'>{text}</span></div>",
         unsafe_allow_html=True)
 
 
